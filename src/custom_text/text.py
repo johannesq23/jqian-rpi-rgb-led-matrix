@@ -5,6 +5,8 @@ from pathlib import Path
 
 if os.getenv("EMULATOR", "false") == "true":
   from RGBMatrixEmulator import RGBMatrix, RGBMatrixOptions, graphics
+else:
+  from rgbmatrix import RGBMatrix, RGBMatrixOptions, graphics
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
