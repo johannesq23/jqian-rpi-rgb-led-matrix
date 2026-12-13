@@ -25,7 +25,7 @@ class TextManager:
     self.text_font = graphics.Font()
     self.text_font.LoadFont("../rpi-rgb-led-matrix-master/fonts/helvR12.bdf")
 
-  def run(self, image_path=ASSETS_DIR / "tony2.png"):
+  def run(self, image_path=ASSETS_DIR / "one.jpeg"):
     canvas = self.matrix.CreateFrameCanvas()
     canvas.Fill(0, 0, 0)
 
@@ -37,7 +37,6 @@ class TextManager:
 
     while True:
       canvas = self.matrix.SwapOnVSync(canvas)
-      time.sleep(10)
 
 manager = TextManager()
 manager.run()
