@@ -1,19 +1,29 @@
 import time
+import queue
+import threading
 from mta.transit_client import TransitClient
 from mta.constants import FINAL_STOPS, LINE_LOGOS
 from display_app import DisplayApp
-import threading
 
 from matrix_setup import graphics
 
 BLACK = graphics.Color(0, 0, 0)
 
-def worker(transit_client, station_id, displays):
-  data = [None] * len(displays)
-  for i, display in enumerate(displays):
-    data[i] = transit_client.get_transit(station_id, display)
-  time.sleep(5)
-  pass
+def worker(transit_client, station_id, displays, stop_event, result_queue,
+           refresh_seconds):
+  """Fetch transit data in the background and publish results for update()."""
+  if not displays:
+    return
+  while not stop_event.is_set():
+    for index, display in enumerate(displays):
+      if stop_event.is_set():
+        break
+      try:
+        result_queue.put((index, transit_client.get_transit(station_id, display), None))
+      except Exception as error:
+        result_queue.put((index, None, error))
+      if stop_event.wait(refresh_seconds):
+        break
 
 class Row:
   def __init__(self, canvas, text_font, top, width, height, stop_info):
@@ -87,30 +97,40 @@ class TransitApp(DisplayApp):
     self.refresh_seconds = refresh_seconds
     self.text_font = graphics.Font()
     self.text_font.LoadFont("../rpi-rgb-led-matrix-master/fonts/helvR12.bdf")
-    self.display_index = 0
-    self.next_update = 0
     self.data = []
     self.rows = None
-    self.background_api_worker = threading.Thread(target=worker, args=(self.transit, station_id, displays))
+    self.result_queue = queue.Queue()
+    self.stop_event = None
+    self.background_api_worker = None
 
   def on_enter(self, context):
-    self.next_update = 0
+    self.on_exit(context)
+    while True:
+      try:
+        self.result_queue.get_nowait()
+      except queue.Empty:
+        break
+    self.stop_event = threading.Event()
+    self.background_api_worker = threading.Thread(
+      target=worker,
+      args=(self.transit, self.station_id, self.displays, self.stop_event,
+            self.result_queue, self.refresh_seconds),
+      daemon=True,
+    )
     self.background_api_worker.start()
 
   def update(self, context, dt):
-    if not self.displays:
-      self.data = []
-      return
-    now = time.monotonic()
-    if now < self.next_update:
-      return
-    display = self.displays[self.display_index]
-    cutoff = self.cutoffs[self.display_index]
-    data = self.transit.get_transit(self.station_id, display)
-    self.data = [entry for entry in data if entry[2] > cutoff][:2]
-    self.rows = None
-    self.display_index = (self.display_index + 1) % len(self.displays)
-    self.next_update = now + self.refresh_seconds
+    while True:
+      try:
+        index, data, error = self.result_queue.get_nowait()
+      except queue.Empty:
+        break
+      if error is not None:
+        print(f"Transit fetch failed for display {index}: {error}")
+        continue
+      cutoff = self.cutoffs[index]
+      self.data = [entry for entry in data if entry[2] > cutoff][:2]
+      self.rows = None
 
   def render(self, context, canvas):
     canvas.Fill(0, 0, 0)
@@ -124,4 +144,9 @@ class TransitApp(DisplayApp):
       row.draw(canvas)
 
   def on_exit(self, context):
-    pass
+    if self.stop_event is not None:
+      self.stop_event.set()
+    if self.background_api_worker is not None:
+      self.background_api_worker.join(timeout=8)
+    self.background_api_worker = None
+    self.stop_event = None
